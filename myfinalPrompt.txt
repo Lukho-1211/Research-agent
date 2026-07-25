@@ -1,0 +1,28 @@
+Expand the existing agent into "Deep Research Agent" that can take either a free text or stock or ticker (eg, NV) and produce a structured, detailed report based on multi step web research using DuckDuckGo
+
+High level behavior:
+Intent & entity detection
+Detect whether the input is a ticker or general query.
+If ticker: resolve to company name and context (eg NVIDA -NVIDA, semiconductors, GPUs, AI).
+initiate discovery search.
+Run one DuchDuckDo search for the input.
+From the top results/snippets, generate 3-4 research angles (keywords) that are relevent and non overlapping.
+Example for the top stock: "SWOT analysis", "last 12 months stock performance", "competition and market positioning", "latest quarterly results and forward guidance".
+
+Parallel deep dive
+For each keyword/angle, run a separate DuckDuckGo search.
+Collect sources (title, url, snippet) and fetch page content where possible.
+Extract key facts, numbers, and clains. Track which source supports which clain.
+Synthesis
+Produce a single detailed report with clear sections for each keyword/angle.
+unclude:
+Excusive summary
+Key findings per section
+Evidence bullets with citations (url + source title)
+Risks/uncertainties and conflicting info
+"What to watch" list
+constraints & quality bars:
+Prefer primary sources for financials (earning release, fillings, investor relations) and reputable outlets for news.
+Implementation requests:
+Use duckDuckGo as the research engine.
+Use the @doc.md for info
