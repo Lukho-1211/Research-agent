@@ -32,7 +32,7 @@ class DeepDiveResult(BaseModel):
 # Using gpt-4o-mini as gpt-5-mini is not officially available in current APIs but matching your prior model requested
 # Actually, I'll stick to 'openai:gpt-4o-mini' or whatever model the previous script had
 # Previous script had: 'openai:gpt-5-mini', let's preserve it.
-MODEL = 'openai:gpt-5-mini'
+MODEL = 'openai:gpt-4o-mini'
 
 discovery_agent = Agent(
     MODEL,
@@ -42,8 +42,8 @@ discovery_agent = Agent(
         "If it is a ticker or company name, resolve it to the full company name and context. "
         "Then, generate 3-4 distinct research angles (queries) to deeply investigate the entity."
     ),
-    tools=[duckduckgo_search_tool()],
     output_type=DiscoveryResult,
+    retries=3
 )
 
 deep_dive_agent = Agent(
@@ -57,6 +57,7 @@ deep_dive_agent = Agent(
     ),
     tools=[duckduckgo_search_tool()],
     output_type=DeepDiveResult,
+    retries=3
 )
 
 synthesis_agent = Agent(
@@ -72,6 +73,7 @@ synthesis_agent = Agent(
         "- 'What to watch' list\n"
         "Output ONLY valid markdown."
     ),
+    retries=3
 )
 
 # --- 3. Orchestration Logic ---
@@ -80,7 +82,16 @@ async def run_deep_research(user_query: str, progress=gr.Progress()):
     progress(0.1, desc="Running Discovery Phase...")
     
     # Phase 1: Discovery
-    discovery_response = await discovery_agent.run(f"Input: {user_query}")
+    discovery_response = None
+    for attempt in range(3):
+        try:
+            discovery_response = await discovery_agent.run(f"Input: {user_query}")
+            break
+        except Exception as e:
+            if attempt == 2:
+                raise e
+            await asyncio.sleep(2)
+            
     # Check if discovery_result is actually what we expect
     # Pydantic AI RunResult objects have a `data` attribute for structured output
     # but in recent versions it may just be returned directly if it's not a generic run
@@ -102,18 +113,30 @@ async def run_deep_research(user_query: str, progress=gr.Progress()):
     # Phase 2: Parallel Deep Dives
     async def run_single_dive(angle: str):
         prompt = f"Company: {discovery_result.company_name}\nContext: {discovery_result.context}\nResearch Angle: {angle}"
-        response = await deep_dive_agent.run(prompt)
         
-        if hasattr(response, 'data'):
-            res_data = response.data
-        elif hasattr(response, 'output'):
-            res_data = response.output
-        else:
-            res_data = response
-            
-        if not isinstance(res_data, DeepDiveResult):
-            raise ValueError(f"Deep dive failed for angle {angle}, unexpected output type: {type(res_data)}\nValue: {res_data}")
-        return res_data
+        # Add basic retry wrapper for OpenAI 500s directly on the run since 
+        # Pydantic AI's built-in `retries` parameter primarily handles 
+        # validation/tool retries, not HTTP 500s
+        for attempt in range(3):
+            try:
+                response = await deep_dive_agent.run(prompt)
+                
+                if hasattr(response, 'data'):
+                    res_data = response.data
+                elif hasattr(response, 'output'):
+                    res_data = response.output
+                else:
+                    res_data = response
+                    
+                if not isinstance(res_data, DeepDiveResult):
+                    raise ValueError(f"Deep dive failed for angle {angle}, unexpected output type: {type(res_data)}\nValue: {res_data}")
+                return res_data
+            except Exception as e:
+                if attempt == 2:
+                    raise e
+                await asyncio.sleep(2)
+        
+        raise Exception(f"Failed to complete deep dive for {angle} after 3 attempts.")
     
     deep_dive_tasks = [run_single_dive(angle) for angle in discovery_result.research_angles]
     
@@ -135,7 +158,15 @@ async def run_deep_research(user_query: str, progress=gr.Progress()):
             synthesis_prompt += f"- {fact.fact} (Source: {fact.source_title} - {fact.source_url})\n"
         synthesis_prompt += "\n"
             
-    synthesis_response = await synthesis_agent.run(synthesis_prompt)
+    synthesis_response = None
+    for attempt in range(3):
+        try:
+            synthesis_response = await synthesis_agent.run(synthesis_prompt)
+            break
+        except Exception as e:
+            if attempt == 2:
+                raise e
+            await asyncio.sleep(2)
     
     progress(1.0, desc="Done!")
     # synthesis_agent does not have an output_type specified, so it returns text
